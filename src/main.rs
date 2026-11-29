@@ -9,7 +9,7 @@ use jl::JLC;
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let matches = command!()
+    let cmd = command!()
         .arg(
             arg!(-u --user <USER> "Username for authentication")
         )
@@ -26,7 +26,16 @@ async fn main() -> Result<()> {
         .arg(
             arg!(-s --ssl "Use SSL for the connection (https instead of http)")
         )
-        .get_matches();
+        .subcommand(
+            command!("profiles")
+            .about("Manage profiles for the connection to the j-lawyer server")
+        )
+        .subcommand(
+            command!("cases")
+            .about("Manage j-lawyer cases")
+        );
+
+    let matches = cmd.get_matches();
 
     let Some(user) = matches.get_one::<String>("user") else {
         bail!("User is required");
@@ -51,12 +60,23 @@ async fn main() -> Result<()> {
 
     let profile = Profile::new(user.to_string(), password.to_string(), host.to_string(), *port, ssl);
     let jlc = JLC::new(profile.user, profile.password, profile.host, profile.port, profile.ssl);
-    let response = jlc.execute().await?;
 
-    println!("{response:?}");
+    match matches.subcommand() {
+        Some(("profiles", _)) => {
+            println!("Woohoo! You selected the 'profiles' subcommand!");
+        }
+        Some(("cases", _)) => {
+            let response = jlc.execute().await?;
 
-    let text = response.text().await?;
-    println!("{text:?}");
+            println!("{response:?}");
+
+            let text = response.text().await?;
+            println!("{text:?}");
+                }
+        _ => {
+            unreachable!("Invalid subcommand! Type 'jlctl help' for usage information.");
+        }
+    }
 
     println!();
     println!("Configuration directory: {:?}", conf_dir);
