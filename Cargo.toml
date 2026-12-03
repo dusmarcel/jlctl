@@ -8,4 +8,6 @@ anyhow = "1.0.104"
 clap = { version = "4.6.9", features = ["cargo"] }
 directories = "6.0.0"
 jl = { git = "https://github.com/dusmarcel/jl.git", version = "0.1.0" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
 tokio = { version = "1.54.1", features = ["full"] }
