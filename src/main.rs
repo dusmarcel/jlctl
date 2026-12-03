@@ -204,7 +204,7 @@ async fn main() -> Result<()> {
             i += 1;
         }
         if action == Action::Profiles(ProfilesAction::Create) {
-            profiles.push(profiles[1].clone());
+            profiles.push(profiles[i].clone());
         }
         let mut profile = profiles[i].clone();
         if let Some(user) = user {

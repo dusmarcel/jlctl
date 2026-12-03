@@ -24,19 +24,9 @@ impl Profile {
 
 pub fn load_profiles(path: &str) -> Result<Vec<Profile>> {
     let file = File::open(path)?;
-    //if let Ok(file) = File::open(path) {
     let reader = BufReader::new(file);
     let profiles = serde_json::from_reader(reader)?;
-    Ok(profiles) // {
-    //     Ok(profiles)
-    //     } else {
-    //         eprintln!("Warning: Could'nt load any profiles.");
-    //         None
-    //     }
-    // } else {
-    //     eprintln!("Warning: Could'nt open profiles file. Profiles will not be loaded.");
-    //     None
-    // }
+    Ok(profiles) 
 }
 
 pub fn save_profiles(path: &str, profiles: &Vec<Profile>) -> Result<()> {
