@@ -198,6 +198,29 @@ async fn main() -> Result<()> {
     } else {
         let mut i :usize = 0;
         let mut usedefault = true;
+        if let Some(name) = profile_name {
+            for j in 0..profiles.len() {
+                if let Some(ref profile_name) = profiles[j].name {
+                    if profile_name == name && profiles[j].default {
+                        i = j;
+                        usedefault = false;
+                        break;
+                    }
+                }
+            }
+            if usedefault {
+                for j in 0..profiles.len() {
+                    if let Some(ref profile_name) = profiles[j].name {
+                        if profile_name == name {
+                            i = j;
+                            usedefault = false;
+                            break;
+                        }
+                    }
+                }
+                eprintln!("Warning: Profile name '{name}' is given, but no profile with this name was found. Using the default profile.");
+            }
+        }
         if let Some(id) = profile_id {
             if *id < profiles.len() as u32 {
                 i = *id as usize;
