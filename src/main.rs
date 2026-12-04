@@ -106,8 +106,11 @@ async fn main() -> Result<()> {
     let action = match matches.subcommand() {
             Some(("profiles", matches)) => {
                 match matches.subcommand() {
-                    Some(("create", _)) => {
-                        Action::Profiles(ProfilesAction::Create)
+                    Some(("create", matches)) => {
+                        let name = matches.get_one::<String>("name");
+                        let default = matches.get_flag("default");
+                        let savepassword = matches.get_flag("savepassword");
+                        Action::Profiles(ProfilesAction::Create { name: name.cloned(), default, savepassword })
                     }
                     Some(("list", _)) => {
                         Action::Profiles(ProfilesAction::List)
@@ -115,14 +118,14 @@ async fn main() -> Result<()> {
                     Some(("current", _)) => {
                         Action::Profiles(ProfilesAction::Current)
                     }
-                    Some(("update", _)) => {
-                        Action::Profiles(ProfilesAction::Update)
+                    Some(("update", matches)) => {
+                        let name = matches.get_one::<String>("name");
+                        let default = matches.get_flag("default");
+                        let deletepassword = matches.get_flag("deletepassword");
+                        Action::Profiles(ProfilesAction::Update { name: name.cloned(), default, deletepassword })
                     }
                     Some(("delete", _)) => {
                         Action::Profiles(ProfilesAction::Delete)
-                    }
-                    Some(("add", _)) => {
-                        Action::Profiles(ProfilesAction::Create)
                     }
                     _ => {
                         unreachable!("Invalid subcommand! Type 'jlctl profiles help' for usage information.");
@@ -150,7 +153,7 @@ async fn main() -> Result<()> {
             match load_profiles(path) {
                 Ok(profiles) => profiles,
                 Err(e) => {
-                    eprintln!("Warning: Could not load profiles. Eror: {}", e);
+                    eprintln!("Warning: Could not load profiles. Error: {}", e);
                     Vec::new()
                 }
             }
@@ -164,6 +167,15 @@ async fn main() -> Result<()> {
     };
 
     let profiles_index =  if profiles.is_empty() {
+        if profile_param.is_some() {
+            eprintln!("Warning: No profiles are available. The provided profile parameter will be ignored.");
+        };
+        if profile_name.is_some() {
+            eprintln!("Warning: No profiles are available. The provided profile name parameterwill be ignored.");
+        };
+        if profile_id.is_some() {
+            eprintln!("Warning: No profiles are available. The provided profile id parameter will be ignored.");
+        };
         let Some(user) = user else {
             bail!("User is required when no profiles are available.");
         };
@@ -182,73 +194,83 @@ async fn main() -> Result<()> {
                 ssl
         );
         profiles.push(profile);
-        if action == Action::Profiles(ProfilesAction::Create) {
-            if let Some(conf_dir) = conf_dir {
-                create_dir_all(&conf_dir)?;
-                let path = conf_dir.join("profiles.json");
-                let path = path.to_str();
-                if let Some(path) = path {
-                    save_profiles(path, &profiles)?;
-                } else {
-                    eprintln!("Error: Could'nt determine configuration directory. Profiles will not be saved!");
-                }
-            }
-        }
         0
     } else {
-        let mut i = 0;
-        while i < profiles.len() {
-            if profiles[i].default {
-                break;
+        let mut i :usize = 0;
+        let mut usedefault = true;
+        if let Some(id) = profile_id {
+            if *id < profiles.len() as u32 {
+                i = *id as usize;
+                usedefault = false;
+            } else {
+                eprintln!("Warning: Profile id {id} is given, but the last available profile has an id of {}. Using the default profile.", profiles.len() - 1);
             }
-            i += 1;
         }
-        if action == Action::Profiles(ProfilesAction::Create) {
-            profiles.push(profiles[i].clone());
+        if usedefault {
+            while i < profiles.len() {
+                if profiles[i].default {
+                    break;
+                }
+                i += 1;
+            }
+            if i >= profiles.len() {
+                eprintln!("Warning: No default profile found. Using the first available profile.");
+                i = 0;
+            }
         }
-        let mut profile = profiles[i].clone();
+        match action {
+            Action::Profiles(ProfilesAction::Create { name: _, default, savepassword: _ }) => {
+                if default {
+                    for j in 0..profiles.len() {
+                        profiles[j].default = false;
+                    }
+                }
+                profiles.push(profiles[i].clone());
+                i = profiles.len() - 1 ;
+                profiles[i].default = default;
+
+            }
+            _ => (),
+        }
         if let Some(user) = user {
-            profile.user = user.to_string();
+            profiles[i].user = user.to_string();
         };
         if let Some(password) = password {
-            profile.password = Some(password.to_string());
+            profiles[i].password = Some(password.to_string());
         } else {
-            if profile.password.is_none() {
+            if profiles[i].password.is_none() {
                 eprintln!("Warning: No password provided and no password saved in the profile. The connection may fail.");
             }
         };
         if let Some(host) = host {
-            profile.host = host.to_string();
+            profiles[i].host = host.to_string();
         };
         if let Some(port) = port {
-            profile.port = *port;
+            profiles[i].port = *port;
         };
-        if profile.ssl != ssl {
-            profile.ssl = ssl;
-        }
-        profile.default = false;
-
-        if action == Action::Profiles(ProfilesAction::Create) {
-            if let Some(conf_dir) = conf_dir {
-                create_dir_all(&conf_dir)?;
-                let path = conf_dir.join("profiles.json");
-                let path = path.to_str();
-                if let Some(path) = path {
-                    save_profiles(path, &profiles)?;
-                } else {
-                    eprintln!("Error: Could'nt determine configuration directory. Profiles will not be saved!");
-                }
-            }
-            profiles.len() - 1
-        } else {
-            i
-        }
+        profiles[i].ssl = ssl;
+        i
     };
 
     match action {
         Action::Profiles(profiles_action) => {
             match profiles_action {
-                ProfilesAction::Create => (),
+                ProfilesAction::Create { name, default: _, savepassword } => {
+                    profiles[profiles_index].name = name;
+                    if !savepassword {
+                        profiles[profiles_index].password = None;
+                    }
+                    if let Some(ref conf_dir) = conf_dir {
+                        create_dir_all(&conf_dir)?;
+                        let path = conf_dir.join("profiles.json");
+                        let path = path.to_str();
+                        if let Some(path) = path {
+                            save_profiles(path, &profiles)?;
+                        } else {
+                            eprintln!("Error: Could'nt determine configuration directory. Profiles will not be saved!");
+                        }
+                    }
+                }
                 ProfilesAction::List => {
                     println!("Currently available profiles:");
                     let mut i = 0;
@@ -263,8 +285,47 @@ async fn main() -> Result<()> {
                     println!("ID = {}", profiles_index);
                     println!("{:#?}", profiles[profiles_index]);
                 },
-                ProfilesAction::Update => (),
-                ProfilesAction::Delete => (),
+                ProfilesAction::Update { name, default, deletepassword } => {
+                    if let Some(name) = name {
+                        profiles[profiles_index].name = Some(name);
+                    }
+                    if default {
+                        for i in 0..profiles.len() {
+                            profiles[i].default = false;
+                        }
+                        profiles[profiles_index].default = true;
+                    }
+                    if deletepassword {
+                        profiles[profiles_index].password = None;
+                    }                   
+                    if let Some(ref conf_dir) = conf_dir {
+                        create_dir_all(&conf_dir)?;
+                        let path = conf_dir.join("profiles.json");
+                        let path = path.to_str();
+                        if let Some(path) = path {
+                            save_profiles(path, &profiles)?;
+                        } else {
+                            eprintln!("Error: Could'nt determine configuration directory. Profiles will not be saved!");
+                        }
+                    }
+                },
+                ProfilesAction::Delete => { // FIXME: Deleting profiles does not work properly.
+                    if profiles[profiles_index].default && profiles.len() > 1 {
+                        eprintln!("Warning: You are deleting the default profile. The first available profile will be set as default.");
+                        profiles[0].default = true;
+                    }
+                    profiles.remove(profiles_index);
+                    if let Some(ref conf_dir) = conf_dir {
+                        create_dir_all(&conf_dir)?;
+                        let path = conf_dir.join("profiles.json");
+                        let path = path.to_str();
+                        if let Some(path) = path {
+                            save_profiles(path, &profiles)?;
+                        } else {
+                            eprintln!("Error: Could'nt determine configuration directory. Profiles will not be saved!");
+                        }
+                    }
+                }
             }
         }
         Action::Cases => {

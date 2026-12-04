@@ -6,9 +6,9 @@ pub enum Action {
 
 #[derive(PartialEq)]
 pub enum ProfilesAction {
-    Create,
+    Create { name: Option<String>, default: bool, savepassword: bool },
     List,
     Current,
-    Update,
+    Update { name: Option<String>, default: bool, deletepassword: bool },
     Delete
 }
