@@ -198,6 +198,39 @@ async fn main() -> Result<()> {
     } else {
         let mut i :usize = 0;
         let mut usedefault = true;
+        if let Some(profile) = profile_param {
+            for j in 0..profiles.len() {
+                if let Some(ref profile_name) = profiles[j].name {
+                    if profile_name == profile && profiles[j].default {
+                        i = j;
+                        usedefault = false;
+                        break;
+                    }
+                }
+            }
+            if usedefault {
+                for j in 0..profiles.len() {
+                    if let Some(ref profile_name) = profiles[j].name {
+                        if profile_name == profile {
+                            i = j;
+                            usedefault = false;
+                            break;
+                        }
+                    }
+                }
+            }
+            if usedefault {
+                if let Ok(id) = profile.parse::<u32>() {
+                    if id < profiles.len() as u32 {
+                        i = id as usize;
+                        usedefault = false;
+                    }
+                }                
+            }
+            if usedefault {
+                eprintln!("Warning: Profile parameter '{profile}' is given, but no profile with this name or id was found. Using the default profile.");
+            }         
+        }
         if let Some(name) = profile_name {
             for j in 0..profiles.len() {
                 if let Some(ref profile_name) = profiles[j].name {
@@ -332,7 +365,7 @@ async fn main() -> Result<()> {
                         }
                     }
                 },
-                ProfilesAction::Delete => { // FIXME: Deleting profiles does not work properly.
+                ProfilesAction::Delete => {
                     if profiles[profiles_index].default && profiles.len() > 1 {
                         eprintln!("Warning: You are deleting the default profile. The first available profile will be set as default.");
                         profiles[0].default = true;
