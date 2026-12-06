@@ -1,7 +1,7 @@
 use std::{fs::create_dir_all, path::Path};
 
 use anyhow::{Result, bail};
-use clap::{ArgMatches, Command, arg, command, value_parser};
+use clap::{ArgMatches, Command, arg, command, error::ErrorKind, parser::ValueSource, value_parser};
 use directories::ProjectDirs;
 
 mod action;
@@ -30,40 +30,49 @@ fn build_cli() -> Command {
         .arg_required_else_help(true)
         .arg(
             arg!(-u --user <USER> "Username for authentication")
+                .global(true)
         )
         .arg(
             arg!(-p --password <PASSWORD> "Password for authentication")
+                .global(true)
         )
         .arg(
             arg!(-H --host <HOST> "Host of the j-lawyer-server")
+                .global(true)
         )
         .arg(
             arg!(-P --port <PORT> "Port of the j-lawyer-server")
                 .value_parser(value_parser!(u16))
+                .global(true)
         )
         .arg(
             arg!(-s --ssl "Use SSL for the connection (https instead of http)")
                 .conflicts_with("nossl")
+                .global(true)
         )
         .arg(
             arg!(--nossl "Don't use SSL for the connection (http instead of https)")
                 .conflicts_with("ssl")
+                .global(true)
         )
         .arg(
             arg!(profile: -Q --profile <PROFILE> "id or name of the profile to use")
                 .conflicts_with("profilename")
                 .conflicts_with("profileid")
+                .global(true)
         )
         .arg(
             arg!(profilename: -N --profilename <PROFILE_NAME> "Name of the profile to use")
                 .conflicts_with("profile")
                 .conflicts_with("profileid")
+                .global(true)
         )
         .arg(
             arg!(profileid: -I --profileid <PROFILE_ID> "ID of the profile to use")
                 .value_parser(value_parser!(u16))
                 .conflicts_with("profile")
                 .conflicts_with("profilename")
+                .global(true)
         )
         .subcommand(
             command!("profiles")
@@ -124,6 +133,41 @@ fn build_cli() -> Command {
                     .about("List all cases")
             )
         )
+}
+
+/// Parses the command line like `Command::try_get_matches_from`, but also
+/// rejects conflicting global options given at different positions.
+fn parse_args<I, T>(args: I) -> Result<ArgMatches, clap::Error>
+where
+    I: IntoIterator<Item = T>,
+    T: Into<std::ffi::OsString> + Clone,
+{
+    let matches = build_cli().try_get_matches_from(args)?;
+    check_global_conflicts(&matches)?;
+    Ok(matches)
+}
+
+/// clap checks conflicts only within one subcommand level, so conflicting
+/// global options split across levels (e.g. `-s cases list --nossl`) are not
+/// detected by clap itself. Their values are merged into the top-level
+/// matches, so check the conflicts there.
+fn check_global_conflicts(matches: &ArgMatches) -> Result<(), clap::Error> {
+    const CONFLICTS: [(&str, &str); 4] = [
+        ("ssl", "nossl"),
+        ("profile", "profilename"),
+        ("profile", "profileid"),
+        ("profilename", "profileid"),
+    ];
+    let given = |id: &str| matches.value_source(id) == Some(ValueSource::CommandLine);
+    for (a, b) in CONFLICTS {
+        if given(a) && given(b) {
+            return Err(build_cli().error(
+                ErrorKind::ArgumentConflict,
+                format!("the argument '--{a}' cannot be used with '--{b}'"),
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn parse_action(matches: &ArgMatches) -> Action {
@@ -187,9 +231,24 @@ fn store(conf_dir: Option<&Path>, profiles: &[Profile]) -> Result<()> {
     Ok(())
 }
 
+/// Prints all saved profiles with their IDs.
+fn print_profiles(profiles: &[Profile]) {
+    println!("Currently available profiles:");
+    println!("================================================================");
+    if profiles.is_empty() {
+        println!("No profiles found!");
+        println!("================================================================");
+    }
+    for (id, profile) in profiles.iter().enumerate() {
+        println!("ID:       {}", id);
+        println!("{}", profile);
+        println!("================================================================");
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
-    let matches = build_cli().get_matches();
+    let matches = parse_args(std::env::args_os()).unwrap_or_else(|e| e.exit());
     let user = matches.get_one::<String>("user");
     let password = matches.get_one::<String>("password");
     let host = matches.get_one::<String>("host");
@@ -231,7 +290,19 @@ async fn main() -> Result<()> {
         Vec::new()
     };
 
-    let no_saved_profiles = profiles.is_empty();
+    // Actions that work on the saved profiles alone and need neither a
+    // selected profile nor connection data.
+    match action {
+        Action::Profiles(ProfilesAction::List) => {
+            print_profiles(&profiles);
+            return Ok(());
+        }
+        Action::Profiles(ProfilesAction::Update { .. } | ProfilesAction::Delete) if profiles.is_empty() => {
+            bail!("No saved profiles available. Create one with 'jlctl profiles create'.");
+        }
+        _ => {}
+    }
+
     let mut stored_password: Option<String> = None;
 
     let profiles_index =  if profiles.is_empty() {
@@ -245,10 +316,10 @@ async fn main() -> Result<()> {
             eprintln!("Warning: No profiles are available. The provided profile id parameter will be ignored.");
         };
         let Some(user) = user else {
-            bail!("User is required when no profiles are available.");
+            bail!("No saved profiles available: -u/--user is required. Save a profile with 'jlctl profiles create' to omit it.");
         };
         let Some(host) = host else {
-            bail!("Host is required when no profiles are available.");
+            bail!("No saved profiles available: -H/--host is required. Save a profile with 'jlctl profiles create' to omit it.");
         };
         let port = port.unwrap_or(&8080);
 
@@ -299,21 +370,7 @@ async fn main() -> Result<()> {
                     store(conf_dir.as_deref(), &profiles)?;
                 }
                 ProfilesAction::List => {
-                    let mut i = 0;
-                    println!("Currently available profiles:");
-                    println!("================================================================");
-                    if !profiles.is_empty() {
-                        profiles.iter().for_each( |profile| {
-                            println!("ID:       {}", i);
-                            println!("{}", profile);
-                            println!("================================================================");
-                            i += 1;
-                        });
-                    } else {
-                        println!("No profiles found!");
-                        println!("================================================================");
-
-                    }
+                    unreachable!("'profiles list' is handled before the profile selection");
                 },
                 ProfilesAction::Current => {
                     println!("Current profile:");
@@ -323,16 +380,10 @@ async fn main() -> Result<()> {
                     println!("================================================================");
                 },
                 ProfilesAction::Update { name, default, savepassword, deletepassword } => {
-                    if no_saved_profiles {
-                        bail!("No saved profiles available. Create one with 'jlctl profiles create'.");
-                    }
                     update_profile(&mut profiles, profiles_index, name, default, savepassword, deletepassword, stored_password);
                     store(conf_dir.as_deref(), &profiles)?;
                 },
                 ProfilesAction::Delete => {
-                    if no_saved_profiles {
-                        bail!("No saved profiles available. Create one with 'jlctl profiles create'.");
-                    }
                     if let Some(warning) = delete_profile(&mut profiles, profiles_index) {
                         eprintln!("Warning: {warning}");
                     }
@@ -371,10 +422,9 @@ async fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clap::error::ErrorKind;
 
     fn parse(args: &[&str]) -> Result<ArgMatches, clap::Error> {
-        build_cli().try_get_matches_from(std::iter::once("jlctl").chain(args.iter().copied()))
+        parse_args(std::iter::once("jlctl").chain(args.iter().copied()))
     }
 
     fn error_kind(args: &[&str]) -> ErrorKind {
@@ -423,6 +473,67 @@ mod tests {
         let m = parse(&["--nossl", "profiles", "list"]).unwrap();
         assert!(!m.get_flag("ssl"));
         assert!(m.get_flag("nossl"));
+    }
+
+    #[test]
+    fn global_options_are_accepted_after_the_command() {
+        let read = |m: &ArgMatches| (
+            m.get_one::<String>("profilename").cloned(),
+            m.get_one::<String>("user").cloned(),
+            m.get_one::<u16>("port").copied(),
+            m.get_flag("ssl"),
+        );
+        let expected = (Some("office".to_string()), Some("admin".to_string()), Some(8443), true);
+        for args in [
+            &["-N", "office", "-u", "admin", "-P", "8443", "-s", "cases", "list"][..],
+            &["cases", "list", "-N", "office", "-u", "admin", "-P", "8443", "-s"][..],
+            &["cases", "-N", "office", "list", "-u", "admin", "-P", "8443", "-s"][..],
+            &["-N", "office", "cases", "list", "-u", "admin", "-P", "8443", "-s"][..],
+        ] {
+            let m = parse(args).unwrap();
+            assert_eq!(read(&m), expected, "args: {args:?}");
+            assert_eq!(parse_action(&m), Action::Cases(CasesAction::List), "args: {args:?}");
+        }
+    }
+
+    #[test]
+    fn global_and_subcommand_options_can_be_mixed() {
+        let m = parse(&["profiles", "update", "-P", "8443", "-S", "-N", "office"]).unwrap();
+        assert_eq!(m.get_one::<u16>("port"), Some(&8443));
+        assert_eq!(m.get_one::<String>("profilename").map(String::as_str), Some("office"));
+        assert_eq!(
+            parse_action(&m),
+            Action::Profiles(ProfilesAction::Update { name: None, default: false, savepassword: true, deletepassword: false })
+        );
+    }
+
+    #[test]
+    fn global_conflicts_are_detected_across_positions() {
+        assert_eq!(error_kind(&["-s", "cases", "list", "--nossl"]), ErrorKind::ArgumentConflict);
+        assert_eq!(error_kind(&["-Q", "a", "cases", "list", "-N", "b"]), ErrorKind::ArgumentConflict);
+        assert_eq!(error_kind(&["cases", "list", "-N", "a", "-I", "0"]), ErrorKind::ArgumentConflict);
+        assert_eq!(error_kind(&["-N", "a", "profiles", "-I", "0", "current"]), ErrorKind::ArgumentConflict);
+        assert_eq!(error_kind(&["profiles", "-Q", "a", "update", "-I", "0"]), ErrorKind::ArgumentConflict);
+    }
+
+    #[test]
+    fn single_global_options_raise_no_conflict() {
+        // `check_global_conflicts` must not report flags that were not given
+        // (flags have the default value `false`, which is no command line value).
+        for args in [
+            &["-s", "cases", "list"][..],
+            &["cases", "list", "--nossl"][..],
+            &["-N", "a", "cases", "list"][..],
+            &["cases", "list", "-I", "0"][..],
+            &["-Q", "a", "cases", "list", "-s"][..],
+        ] {
+            assert!(parse(args).is_ok(), "args: {args:?}");
+        }
+    }
+
+    #[test]
+    fn global_port_is_validated_after_the_command() {
+        assert_eq!(error_kind(&["cases", "list", "-P", "70000"]), ErrorKind::ValueValidation);
     }
 
     #[test]

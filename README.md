@@ -52,11 +52,12 @@ what storing the password means.
 jlctl [OPTIONS] <COMMAND> <SUBCOMMAND> [SUBCOMMAND OPTIONS]
 ```
 
-The global options must come **before** the command:
+The global options may be given anywhere on the command line, before or
+after the command:
 
 ```sh
-jlctl -N office cases list    # correct
-jlctl cases list -N office    # error: unexpected argument '-N'
+jlctl -N office cases list
+jlctl cases list -N office
 ```
 
 `jlctl help`, `jlctl <command> --help` and running a command without a
@@ -80,7 +81,7 @@ The connection options `-u`, `-p`, `-H`, `-P`, `-s` and `--nossl` override the
 values of the selected profile for this one call. They are only saved by
 `profiles create` and `profiles update`, as described below.
 
-`-Q`, `-N` and `-I` cannot be combined.
+`-Q`, `-N` and `-I` cannot be combined, and neither can `-s` and `--nossl`.
 
 The server's REST API is expected at
 `http(s)://<host>:<port>/j-lawyer-io/rest`.
@@ -102,7 +103,8 @@ format.
 #### `profiles list`
 
 Shows all saved profiles with their IDs. Passwords are never shown, only
-whether one is saved.
+whether one is saved. This command needs no connection options; `-Q`, `-N`
+and `-I` have no effect on it.
 
 #### `profiles current`
 
@@ -194,9 +196,12 @@ profile before them is deleted, so in scripts select profiles by name
 
 ### Without profiles
 
-As long as no profile is saved, every command needs the connection options
-`-u` and `-H` (plus `-p` for commands that talk to the server). `jlctl` then
-builds a temporary profile for this one call.
+As long as no profile is saved, `profiles create`, `profiles current` and all
+commands that talk to the server need the connection options `-u` and `-H`
+(plus `-p` for commands that talk to the server). `jlctl` then builds a
+temporary profile for this one call. `profiles list` just reports that there
+are no profiles, and `profiles update` and `profiles delete` fail with an
+error, because there is nothing to change.
 
 ### Where profiles are stored
 
