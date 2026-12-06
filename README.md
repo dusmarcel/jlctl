@@ -1,2 +1,2 @@
 # jlctl
-Cooming soon, maybe. Or maybe not.
+Coming soon, maybe. Or maybe not.
